@@ -3,9 +3,11 @@ import pytest
 
 from bond_bench.data.chem import LabelError, identifiers, record_to_mol, validate_record
 from bond_bench.data.store import StratumReader, write_index, write_stratum
-from bond_bench.data.validate import validate_index, validate_stratum
+from bond_bench.data.validate import _same_label_key, validate_index, validate_stratum
 
-from .conftest import embedded_record
+from bond_bench.data.schema import COORDINATION
+
+from .conftest import embedded_record, flat_record
 
 
 def test_roundtrip(tmp_path, records):
@@ -64,3 +66,45 @@ def test_charge_mismatch_rejected(records):
     record.total_charge = 1
     with pytest.raises(LabelError, match="total_charge"):
         validate_record(record)
+
+
+def test_special_hydrogens_stay_explicit():
+    rec = flat_record("[H-]->[Pt+2](<-[Cl-])(<-[NH3])<-[NH3]", "hydride")
+    stripped = rec.strip_hydrogens()
+    assert (stripped.atomic_numbers == 1).sum() == 1  # the hydride; the six N-H fold
+    assert stripped.total_charge == int(stripped.formal_charges.sum()) == 0
+    validate_record(stripped)
+    ions = flat_record("[H+].[Cl-]", "ions")
+    assert ions.strip_hydrogens().n_atoms == 2
+    validate_record(ions.strip_hydrogens())
+
+
+@pytest.mark.parametrize(
+    "smiles,multiplicity,ok",
+    [("[CH3]", 2, True), ("[CH3]", 1, False), ("[CH2]", 3, True), ("[CH2]", 1, True), ("[CH2]", 2, False), ("C", 3, False)],
+)
+def test_spin_consistency(smiles, multiplicity, ok):
+    rec = flat_record(smiles, "spin", multiplicity=multiplicity)
+    if ok:
+        validate_record(rec)
+    else:
+        with pytest.raises(LabelError, match="multiplicity"):
+            validate_record(rec)
+
+
+def test_coordination_bonds_point_at_the_metal():
+    rec = flat_record("[Cl-]->[Pd+2](<-[Cl-])(<-[NH3])<-[NH3]", "pd")
+    validate_record(rec)
+    k = int(np.flatnonzero(rec.bond_orders == COORDINATION)[0])
+    rec.bonds[k] = rec.bonds[k][::-1]
+    with pytest.raises(LabelError, match="donor, metal"):
+        validate_record(rec)
+
+
+def test_derived_records_tolerate_noise_flipped_stereo(records):
+    rec = records[0]
+    flipped = rec.inchikey[:15] + "XXXXXXXXXX" + rec.inchikey[25:]
+    assert not _same_label_key(flipped, rec)  # an original record must match exactly
+    rec.meta["parent_id"] = "parent"
+    assert _same_label_key(flipped, rec)
+    assert not _same_label_key("A" * 14 + rec.inchikey[14:], rec)  # different connectivity

@@ -49,6 +49,7 @@ class DecodeSpec:
     table: str = "octet"
     c_max: int = 1
     time_limit: float = 30.0
+    charge_sep_max: int | None = None  # bound on Σ|q| (None = unbounded)
 
     def __post_init__(self) -> None:
         self.z = np.asarray(self.z, dtype=np.int64)
@@ -146,6 +147,8 @@ class _Model:
         if not relax_charge:
             m.add(_lin(all_s, [st.charge for st in all_states]) == spec.total_charge)
         m.add(_lin(all_s, [st.radicals for st in all_states]) == spec.radicals)
+        if spec.charge_sep_max is not None:
+            m.add(_lin(all_s, [abs(st.charge) for st in all_states]) <= spec.charge_sep_max)
 
     def objective_expr(self, obj: Objective) -> tuple[cp_model.LinearExpr, float]:
         terms, coefs = [], []

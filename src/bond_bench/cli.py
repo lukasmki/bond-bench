@@ -35,6 +35,7 @@ def cmd_build(args: argparse.Namespace) -> int:
             out_dir=args.out,
             seed=args.seed,
             n=args.n,
+            params=_parse_params(args.param),
         )
         builder.build()
     write_index(args.out)
@@ -197,6 +198,8 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--n", type=int, default=None, help="override n_structures (dev builds)")
     build.add_argument("--seed", type=int, default=0)
     build.add_argument("--cache-dir", type=Path, default=default_cache_dir())
+    build.add_argument("--param", action="append", default=[], metavar="KEY=VALUE",
+                       help="override a builder default (applies to every stratum built)")
     build.set_defaults(func=cmd_build)
 
     pull = sub.add_parser("pull", help="download the prebuilt dataset (or published results) from a GitHub release")

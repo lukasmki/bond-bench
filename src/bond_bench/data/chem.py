@@ -6,7 +6,7 @@ import numpy as np
 from rdkit import Chem, RDLogger
 from rdkit.Geometry import Point3D
 
-from .schema import COORDINATION, MoleculeRecord
+from .schema import COORDINATION, METALS, MoleculeRecord
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -135,9 +135,29 @@ def validate_record(record: MoleculeRecord) -> Chem.Mol:
         )
     if not np.isfinite(record.positions).all():
         raise LabelError("non-finite coordinates")
+    check_spin(record)
+    check_dative(record)
     mol = record_to_mol(record)
     check_valence(mol, record.radical_electrons)
     return mol
+
+
+def check_spin(record: MoleculeRecord) -> None:
+    """Σr unpaired electrons must allow the multiplicity m: Σr ≥ m − 1, same parity."""
+    unpaired = int(record.radical_electrons.sum())
+    m = int(record.multiplicity)
+    if m < 1:
+        raise LabelError(f"multiplicity {m} < 1")
+    if unpaired < m - 1 or (unpaired - (m - 1)) % 2:
+        raise LabelError(f"radical electrons ({unpaired}) inconsistent with multiplicity {m}")
+
+
+def check_dative(record: MoleculeRecord) -> None:
+    """Coordination bonds run (donor, metal) from a non-metal donor."""
+    is_metal = np.isin(record.atomic_numbers, list(METALS))
+    for (i, j), k in zip(record.bonds.tolist(), record.bond_orders.tolist()):
+        if k == COORDINATION and (is_metal[i] or not is_metal[j]):
+            raise LabelError("coordination bond not (donor, metal)")
 
 
 # Lowest normal valence of elements that also have hypervalent states.
@@ -147,7 +167,9 @@ _BASE_VALENCE = {15: 3, 16: 2, 34: 2, 17: 1, 35: 1, 53: 1}
 def check_valence(mol: Chem.Mol, radical_electrons: np.ndarray) -> None:
     """Catch implausible labels that still pass RDKit sanitization.
 
-    - under-valent atoms must be declared as radicals in the record;
+    - under-valent atoms must be declared as radicals in the record, except
+      that a donor of a coordination bond may hold electron pairs instead
+      (a singlet carbene ligand is ``[C]->M`` with r = 0, not 2);
     - neutral hypervalent S/Se/P/halogens carry no H and at least one multiple
       bond, unless they are perfluorinated (SF5, PF6-like); ``S(N)(O)O`` for a
       sulfonamide or ``C=[SH]`` are labeling errors.
@@ -159,7 +181,14 @@ def check_valence(mol: Chem.Mol, radical_electrons: np.ndarray) -> None:
         atom.SetNumRadicalElectrons(0)
     Chem.AssignRadicals(probe)
     implied = np.array([a.GetNumRadicalElectrons() for a in probe.GetAtoms()])
-    if not np.array_equal(implied, radical_electrons):
+    declared = np.asarray(radical_electrons)
+    donor = np.zeros(len(implied), dtype=bool)
+    for bond in mol.GetBonds():
+        if bond.GetBondType() == Chem.BondType.DATIVE:
+            donor[bond.GetBeginAtomIdx()] = True
+    paired = implied - declared
+    ok = (paired == 0) | (donor & (paired > 0) & (paired % 2 == 0))
+    if not ok.all():
         raise LabelError("under-valent atoms not declared as radicals")
 
     for atom in mol.GetAtoms():

@@ -28,6 +28,12 @@ METRIC_LABELS = {
     "f1_macro": "Bond-order macro F1",
     "taut_accept": "Tautomer acceptance",
     "taut_pref": "Tautomer preference",
+    "accept_match": "Accepted-label match",
+    "radical_sites_correct": "Radical sites correct",
+    "radical_acc": "Per-atom radical accuracy",
+    "metal_ox_acc": "Metal oxidation-state accuracy",
+    "f1_9": "Coordination-bond F1",
+    "charge_acc": "Per-atom charge accuracy",
 }
 
 OBS_LABELS = {"explicit_h": "explicit H", "stripped": "H stripped"}

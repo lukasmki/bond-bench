@@ -85,7 +85,10 @@ class _RangeReader:
                 if attempt == 4:
                     raise
                 time.sleep(2**attempt)
-                self._resolve()  # the signed URL may have expired
+                try:
+                    self._resolve()  # the signed URL may have expired
+                except (OSError, urllib.error.URLError):
+                    pass  # keep the old target; the next attempt resolves again
         raise AssertionError("unreachable")
 
 

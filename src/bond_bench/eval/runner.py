@@ -240,7 +240,7 @@ def _tautomer_lookup(records: Iterable[MoleculeRecord]):
 
 
 def _meta_columns(records: Sequence[MoleculeRecord]) -> dict[str, list]:
-    keys = ("res_bin", "sigma", "parent_id", "group_id", "pref_label")
+    keys = ("res_bin", "sigma", "parent_id", "group_id", "pref_label", "motifs", "metal", "label_tier", "radical_kind", "source", "hapto")
     cols = {}
     for key in keys:
         if any(key in r.meta for r in records):

@@ -46,21 +46,41 @@ Implemented strata
      - QCML + GEOM-QM9
      - Small, elementally diverse molecules (≤ 8 heavy atoms for the QCML
        half).
+   * - B4
+     - SPICE 2.0.1 + QCML
+     - Charged, zwitterionic and ionic species (main-group), labeled by the
+       source SMILES. SPICE structures are relaxed with GFN2-xTB in ALPB
+       water and kept if their connectivity is unchanged; up to a quarter are
+       small QCML equilibrium structures. Tagged by charge motif
+       (``meta_motifs``), with at least 500 per motif where the sources have
+       them.
    * - B5
      - Tautobase + Dhaked–Nicklaus
      - Tautomer groups, each structure ETKDG-embedded and GFN2-xTB relaxed.
        Each structure records whether it is the preferred tautomer.
+   * - B6
+     - tmQMg + three-source SMILES
+     - Mononuclear transition-metal complexes. ``core``: the DFT-NBO,
+       repaired-CSD and extended-Hückel SMILES of Rasmussen et al. (2025)
+       agree. ``ambiguous``: they disagree, and every source SMILES is
+       accepted (``meta_accept_smiles``). Metal–ligand bonds are coordination
+       bonds; the metal's formal charge is its oxidation state.
+   * - B7
+     - QCML open-shell states
+     - Main-group radicals (multiplicity 2–3); the source SMILES places the
+       unpaired electrons, which are part of the label.
    * - C1
-     - derived from B1 (+ B4)
+     - derived from B1 + B4
      - Gaussian noise ladder: σ ∈ {0, 0.05, 0.10, 0.20} Å on every parent.
    * - C5
      - QCML + Transition1x
      - Off-equilibrium structures: normal-mode samples and NEB images near a
        reaction endpoint.
 
-Every label goes through RDKit sanitization, a charge-sum check and a
-valence-plausibility check that rejects undeclared radicals and hypervalent
-S/P without multiple bonds.
+Every label goes through RDKit sanitization, a charge-sum check, a spin
+check (Σr ≥ m − 1, same parity), a check that coordination bonds run from a
+donor to a metal, and a valence-plausibility check that rejects undeclared
+radicals and hypervalent S/P without multiple bonds.
 
 Hydrogens
 ---------
@@ -96,12 +116,14 @@ Each ``.h5`` file stores ragged arrays, indexed by per-molecule offsets.
    - ``positions`` (Å)
    - ``formal_charges``
    - ``implicit_hydrogens``: -1 where H are explicit atoms; otherwise the
-     labeled H count
+     labeled H count. Stripping folds only a neutral H with one single bond
+     to a non-metal; hydrides, bridging H, H₂ and free H⁺/H⁻ stay explicit.
    - ``radical_electrons``
 
 ``/bonds/*``
    ``bonds`` (atom indices within the molecule), ``bond_orders`` (Kekulé
-   1/2/3; 9 is reserved for coordination bonds) and ``aromatic``.
+   1/2/3; 9 for coordination bonds, stored as (donor, metal)) and
+   ``aromatic``.
 
 Root attributes
    The manifest row, the schema version, the seed, the build parameters and
@@ -136,7 +158,7 @@ sources, which can be large (B1 streams the ~50 GB GEOM ``rdkit_folder`` once).
 - Builds are deterministic for a given ``--seed`` and cache.
 - Each build writes a funnel report of counts and rejection reasons to
   ``dataset/reports/<stratum_id>.json``.
-- Derived strata are built after their parents: build B1 before C1.
+- Derived strata are built after their parents: build B1 and B4 before C1.
 
 Publishing a dataset release
 ----------------------------

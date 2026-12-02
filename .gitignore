@@ -15,7 +15,8 @@ dataset/
 data/raw/
 
 # Evaluation results
-results/
+results*/
+logs/
 
 # Adapter environments and fetched upstream code/weights
 adapters/*/vendor/

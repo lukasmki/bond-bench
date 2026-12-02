@@ -28,6 +28,21 @@ class ValidationResult:
         return not self.errors
 
 
+def _same_label_key(inchikey: str, record) -> bool:
+    """Whether a recomputed InChIKey matches the stored one.
+
+    Derived records (``meta.parent_id``, e.g. the C1 noise ladder) keep their
+    parent's key, but InChI reads stereo from 3D coordinates, which noise can
+    flip. For them only the stereo-independent parts are compared: the
+    connectivity block and the protonation flag.
+    """
+    if inchikey == record.inchikey:
+        return True
+    if "parent_id" not in record.meta:
+        return False
+    return inchikey[:14] == record.inchikey[:14] and inchikey[-1:] == record.inchikey[-1:]
+
+
 def validate_stratum(
     path: Path,
     spec: StratumSpec | None = None,
@@ -71,7 +86,7 @@ def validate_stratum(
             result.errors.append(f"{record.structure_id}: {exc}")
             continue
         smiles, inchikey = identifiers(rdmol)
-        if inchikey != record.inchikey:
+        if not _same_label_key(inchikey, record):
             result.errors.append(f"{record.structure_id}: stored InChIKey does not match label")
         stripped = record.strip_hydrogens()
         try:
