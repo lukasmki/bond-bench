@@ -83,9 +83,10 @@ class StratumBuilder(ABC):
         self.rejections[reason] += 1
 
     def accept(self, record: MoleculeRecord) -> bool:
-        """Validate a candidate's label; count and drop it if inconsistent."""
+        """Validate a candidate's label (and its H-stripped variant); count and drop it if inconsistent."""
         try:
             validate_record(record)
+            validate_record(record.strip_hydrogens())
         except LabelError as exc:
             self.reject(f"label: {str(exc).split(':')[0]}")
             return False

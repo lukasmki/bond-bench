@@ -15,9 +15,19 @@ import polars as pl
 from ..data.store import write_parquet_atomic
 from .metrics import CLASSES, f1_from_confusion
 
-RATES = ("valid", "exact", "resonance_match", "smiles_match", "connectivity_match", "taut_accept", "taut_pref")
+RATES = (
+    "valid", "exact", "resonance_match", "smiles_match", "connectivity_match", "taut_accept", "taut_pref",
+    "accept_match", "radical_sites_correct",
+)
 #: Subgroup columns reported in addition to the stratum totals.
-SUBGROUPS = ("meta_res_bin", "meta_sigma", "noise_sigma")
+SUBGROUPS = (
+    "meta_res_bin", "meta_sigma", "noise_sigma", "meta_motifs", "meta_metal", "meta_label_tier",
+    "meta_radical_kind", "meta_source", "meta_hapto",
+)
+#: Subgroup columns holding several values joined by "|" (one subgroup per value).
+MULTI_VALUED = ("meta_motifs",)
+#: Most frequent invalid reasons kept in the summary.
+N_INVALID_REASONS = 3
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -62,12 +72,44 @@ def summarize(df: pl.DataFrame, ci: bool = True) -> dict:
         if ci:
             out["f1_macro_lo"], out["f1_macro_hi"] = bootstrap_f1(conf)
         heavy = supported["n_heavy"].sum()
-        out["charge_acc"] = supported["charge_correct"].sum() / heavy if heavy else float("nan")
+        # charges are scored on non-metal heavy atoms; older score files lack the column
+        scored = supported["n_ligand_heavy"].sum() if "n_ligand_heavy" in supported.columns else heavy
+        out["charge_acc"] = supported["charge_correct"].sum() / scored if scored else float("nan")
         out["h_acc"] = supported["h_correct"].sum() / heavy if heavy else float("nan")
+        out.update(_ratio(supported, "radical_correct", "n_heavy", "radical_acc"))
+        out.update(_ratio(supported, "metal_ox_correct", "n_metals", "metal_ox_acc"))
+        reasons = supported.filter(pl.col("invalid_reason") != "")["invalid_reason"]
+        # "atom 12 state outside Λ" -> "state outside Λ"
+        reasons = reasons.str.replace(r"^atom \d+ ", "").value_counts(sort=True).head(N_INVALID_REASONS)
+        for k, (reason, count) in enumerate(reasons.iter_rows(), start=1):
+            out[f"invalid_reason_{k}"] = f"{reason} ({count})"
         out["prior_tied"] = float(supported["prior_tied"].mean())
         ok = supported.filter(pl.col("status") == "ok")
         out["runtime_median_s"] = float(ok["runtime_s"].median()) if ok.height else float("nan")
     return out
+
+
+def _ratio(df: pl.DataFrame, num: str, den: str, name: str) -> dict:
+    """Pooled per-atom accuracy over the rows that report ``num``."""
+    if num not in df.columns:
+        return {}
+    rows = df.filter(pl.col(num).is_not_null())
+    total = rows[den].sum() if den in rows.columns else 0
+    return {name: rows[num].sum() / total} if total else {}
+
+
+def _subgroups(df: pl.DataFrame, col: str):
+    """(value, rows) per subgroup; multi-valued columns give one subgroup per value."""
+    rows = df.filter(pl.col(col).is_not_null())
+    if df.schema[col] == pl.String:
+        rows = rows.filter(pl.col(col) != "")
+    if col not in MULTI_VALUED:
+        for (value,), sub in rows.group_by([col], maintain_order=True):
+            yield value, sub
+        return
+    exploded = rows.with_columns(pl.col(col).str.split("|").alias("_value")).explode("_value")
+    for (value,), sub in exploded.group_by(["_value"], maintain_order=True):
+        yield value, sub.drop("_value")
 
 
 def load_scores(results_dir: Path) -> pl.DataFrame:
@@ -97,7 +139,7 @@ def report(results_dir: Path, ci: bool = True) -> pl.DataFrame:
             if col not in df.columns:
                 continue
             src = df if col == "noise_sigma" else clean
-            for (value,), sub in src.filter(pl.col(col).is_not_null()).group_by([col], maintain_order=True):
+            for value, sub in _subgroups(src, col):
                 rows.append({"method": method, "stratum": stratum, "observation": obs,
                              "subgroup": f"{col.removeprefix('meta_')}={value}", **summarize(sub, ci)})
     out = pl.DataFrame(rows, infer_schema_length=None).sort(["stratum", "observation", "subgroup", "method"])
@@ -124,7 +166,8 @@ def equivariance_report(results_dir: Path) -> pl.DataFrame:
 
 def format_table(summary: pl.DataFrame) -> str:
     cols = ["stratum", "observation", "subgroup", "method", "n", "coverage", "valid", "exact",
-            "resonance_match", "smiles_match", "f1_macro", "taut_accept", "taut_pref", "n_infeasible", "n_error"]
+            "resonance_match", "smiles_match", "f1_macro", "f1_9", "taut_accept", "taut_pref", "accept_match",
+            "radical_acc", "metal_ox_acc", "n_infeasible", "n_error"]
     cols = [c for c in cols if c in summary.columns]
     with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=250, float_precision=3, tbl_hide_dataframe_shape=True):
         return str(summary.select(cols))

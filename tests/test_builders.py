@@ -10,20 +10,26 @@ from rdkit import Chem
 
 from bond_bench.data.builders.a1_pdb import A1Builder, LigandInstance, parse_ccd
 from bond_bench.data.builders.b1_qmugs import inchikey_no_stereo, reference_mol
+from bond_bench.data.builders.b4_charged import motifs
+from bond_bench.data.builders.b6_tm import map_label, pair_donor_electrons
+from bond_bench.data.builders.b7_radicals import radical_kind
 from bond_bench.data.builders.c1_noise import C1Builder
 from bond_bench.data.builders.registry import get_builder, is_implemented
+from bond_bench.data.chem import LabelError, mol_to_record, validate_record
 from bond_bench.data.sampling import sample, stratified_sample
+from bond_bench.data.schema import COORDINATION, METALS
+from bond_bench.data.sources import spice as spice_source
 from bond_bench.data.store import StratumReader, write_stratum
 
-from .conftest import FIXTURES
+from .conftest import FIXTURES, flat_record
 
 
 def test_manifest_and_registry(manifest):
     assert len(manifest) == 17
     assert manifest["A1"].n_structures == 6000
-    assert {s for s in manifest if is_implemented(s)} == {"A1", "A2", "B1", "B2", "B3", "B5", "C1", "C5"}
+    assert {s for s in manifest if is_implemented(s)} == {"A1", "A2", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "C1", "C5"}
     with pytest.raises(NotImplementedError):
-        get_builder("B6")
+        get_builder("A4")
 
 
 # -- sampling ---------------------------------------------------------------
@@ -291,3 +297,78 @@ def test_geom_header_walk_handles_long_names_and_segments(tmp_path, fmt):
                 if offset not in found or len(name) > len(found[offset][0]):
                     found[offset] = (name, size)
         assert found == expected, cut
+
+
+# -- B6 / B7 ------------------------------------------------------------------
+
+
+def _tmqmg_xyz(csd_id):
+    lines = (FIXTURES / f"tmqmg_{csd_id}.xyz").read_text().splitlines()
+    n = int(lines[0])
+    pt = Chem.GetPeriodicTable()
+    z = np.array([pt.GetAtomicNumber(line.split()[0]) for line in lines[2:2 + n]])
+    xyz = np.array([[float(v) for v in line.split()[1:4]] for line in lines[2:2 + n]])
+    return z, xyz
+
+
+@pytest.mark.parametrize("csd_id,smiles", [
+    ("KCEYPT", "[Cl-]->[Pt+2]1(<-[Cl-])(<-[Cl-])<-C=C->1"),  # Zeise's anion, η²-ethylene
+    ("COBBAZ", "CN->[Au+]<-[C-]#N"),
+])
+def test_b6_label_maps_onto_shuffled_geometry(csd_id, smiles):
+    z, xyz = _tmqmg_xyz(csd_id)
+    perm = np.random.default_rng(1).permutation(len(z))
+    mol = map_label(smiles, z[perm], xyz[perm], ml_slack=0.6)
+    rec = mol_to_record(mol, csd_id, csd_id)
+    validate_record(rec)
+    assert np.array_equal(rec.atomic_numbers, z[perm])
+    dative = rec.bonds[rec.bond_orders == COORDINATION]
+    assert np.isin(rec.atomic_numbers[dative[:, 1]], list(METALS)).all()
+    assert rec.total_charge == Chem.GetFormalCharge(Chem.MolFromSmiles(smiles))
+
+
+def test_b6_rejects_a_donor_too_far_from_the_metal():
+    z, xyz = _tmqmg_xyz("KCEYPT")
+    metal, cl = int(np.flatnonzero(z == 78)[0]), int(np.flatnonzero(z == 17)[0])
+    xyz = xyz.copy()
+    xyz[cl] += 3.0 * (xyz[cl] - xyz[metal]) / np.linalg.norm(xyz[cl] - xyz[metal])
+    with pytest.raises(LabelError, match="does not map"):
+        map_label("[Cl-]->[Pt+2]1(<-[Cl-])(<-[Cl-])<-C=C->1", z, xyz, ml_slack=0.6)
+
+
+@pytest.mark.parametrize("smiles,kind", [("[CH2]C=C", "C/conj"), ("C[O]", "O"), ("[CH2]C[CH2]", "C")])
+def test_b7_radical_kind(smiles, kind):
+
+
+    n_rad = sum(a.GetNumRadicalElectrons() for a in Chem.MolFromSmiles(smiles).GetAtoms())
+    assert radical_kind(flat_record(smiles, "r", multiplicity=n_rad + 1)) == kind
+
+
+def test_b6_carbene_donor_keeps_a_lone_pair():
+    mol = Chem.AddHs(Chem.MolFromSmiles("CN1C=CN(C)[C]1->[Au+]<-[Cl-]"))  # NHC gold chloride
+    assert pair_donor_electrons(mol)
+    conf = Chem.Conformer(mol.GetNumAtoms())
+    mol.AddConformer(conf, assignId=True)
+    rec = mol_to_record(mol, "nhc", "nhc")
+    assert rec.radical_electrons.sum() == 0
+    validate_record(rec)
+    assert not pair_donor_electrons(Chem.AddHs(Chem.MolFromSmiles("[O]N=C->[Cu+]")))
+
+
+@pytest.mark.parametrize("smiles,expected", [
+    ("c1ccccc1[N+](=O)[O-]", {"nitro"}),
+    ("C[N+](C)(C)CC(=O)[O-]", {"ammonium", "carboxylate", "zwitterion"}),
+    ("C[N+](C)(C)[O-]", {"n_oxide"}),
+    ("C[P+](C)(C)[CH2-]", {"ylide"}),
+    ("CC(=O)[O-]", {"carboxylate", "anion"}),
+    ("C[NH3+].[Cl-]", {"ammonium"}),  # ion pair: net neutral, charges in separate fragments
+])
+def test_b4_motifs(smiles, expected):
+    assert motifs(Chem.MolFromSmiles(smiles)) == expected
+
+
+def test_spice_mapped_smiles_orders_atoms_by_map_number():
+    mol = spice_source.mapped_mol("[H:3][O:2][C:1]([H:4])([H:5])[H:6]")
+    assert [a.GetAtomicNum() for a in mol.GetAtoms()] == [6, 8, 1, 1, 1, 1]
+    assert mol.GetBondBetweenAtoms(1, 2) is not None  # O–H
+    assert spice_source.mapped_mol("[C:1][O:3]") is None  # map numbers must be 1..n

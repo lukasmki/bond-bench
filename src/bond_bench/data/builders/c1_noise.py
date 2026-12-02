@@ -29,6 +29,9 @@ class C1Builder(StratumBuilder):
     defaults = {
         "sigmas": [0.0, 0.05, 0.10, 0.20],
         "parents": {"B1": 0.5, "B4": 0.5},
+        # B4 also holds QCML records (CC BY-NC), which must not be merged with
+        # the share-alike B1 parents; C1 takes only its SPICE (CC0) records
+        "parent_sources": {"B4": ["SPICE"]},
     }
 
     def fetch(self) -> None:
@@ -59,7 +62,12 @@ class C1Builder(StratumBuilder):
         out: list[MoleculeRecord] = []
         for stratum, quota in quotas.items():
             reader = StratumReader(self.out_dir / f"{stratum}.h5")
-            ids = sample(reader.ids(), quota, derive_seed(self.seed, "C1", stratum), key=str)
+            ids = reader.ids()
+            sources = self.params["parent_sources"].get(stratum)
+            if sources:
+                table = reader.molecule_table()
+                ids = [i for i, src in zip(table["structure_id"], table["meta_source"]) if src in sources]
+            ids = sample(ids, quota, derive_seed(self.seed, "C1", stratum), key=str)
             if len(ids) < quota:
                 log.warning("[C1] %s has only %d structures (wanted %d)", stratum, len(ids), quota)
             self.funnel[f"parents_{stratum}"] = len(ids)

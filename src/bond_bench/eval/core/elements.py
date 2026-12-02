@@ -25,10 +25,16 @@ from functools import lru_cache
 
 from rdkit import Chem
 
+from ...data.schema import METALS
+
 _PT = Chem.GetPeriodicTable()
 
 #: Main-group elements the canonical methods support (H, B–F, Al–Cl, Ga–Br, In–I).
 SUPPORTED_ELEMENTS = frozenset({1, 5, 6, 7, 8, 9, 13, 14, 15, 16, 17, 31, 32, 33, 34, 35, 49, 50, 51, 52, 53})
+
+#: Metal centres (shared with the dataset). They have no state table: the
+#: validity oracle only bounds their formal charge (= oxidation state).
+METAL_CHARGES = range(-2, 9)
 
 # Neutral hypervalent valences added to the ``octet`` table (xyz2mol-style).
 _HYPERVALENT = {

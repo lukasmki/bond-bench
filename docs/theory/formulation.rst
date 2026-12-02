@@ -503,8 +503,11 @@ Extensions
   add metal oxidation states :math:`\mathrm{ox}_i` to the unknowns, with
   :math:`\mathbf{1}^{\top}q+\sum_{i\in\mathrm{M}}\mathrm{ox}_i=Q`. Multicenter
   (hapto) bonding replaces :math:`B` with a symmetric tensor on subsets of
-  atoms, i.e. a hypergraph. (The dataset reserves bond order 9 for
-  coordination bonds.)
+  atoms, i.e. a hypergraph. (Stratum B6 implements the first step only:
+  bond order 9 labels coordination bonds, stored donor → metal, and the
+  metal's formal charge carries its oxidation state. The valid set treats
+  metals as fixed centres rather than adding :math:`\mathrm{ox}_i` as
+  unknowns, and a hapto ligand has one coordination bond per atom.)
 - **Crystals.** Points lie on the torus :math:`\mathbb{R}^3/L`, the symmetry
   group becomes the space group, and the output is a periodic graph: a finite
   quotient graph labeled with lattice translation vectors.

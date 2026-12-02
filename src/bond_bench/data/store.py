@@ -167,7 +167,10 @@ class StratumReader:
         return self.iter()
 
 
-INDEX_META_KEYS = ("parent_id", "parent_stratum", "sigma", "res_bin", "resolution", "ccd_id", "pdb_id", "chembl_id")
+INDEX_META_KEYS = (
+    "parent_id", "parent_stratum", "sigma", "res_bin", "resolution", "ccd_id", "pdb_id", "chembl_id",
+    "source", "motifs", "metal", "label_tier", "radical_kind",
+)
 
 
 def write_index(dataset_dir: Path | str, readers: Iterable[StratumReader] | None = None) -> Path:

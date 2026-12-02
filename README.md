@@ -58,11 +58,14 @@ Implemented strata:
 | A2 | COD + curated SMILES | Entries whose curated SMILES Merkys et al. (2023) found isomorphic with the coordinate-derived structure; agreement with the deposited name is preferred. Single-crystal X-ray, R ≤ 0.05, no disorder, experimental H. CIFs come via rsync. Each record is one formula unit (salts stay charge-balanced). |
 | B2 | GEOM-DRUGS | Lowest-energy conformer. Kept only if the conformer graph matches the GEOM SMILES and its charge. |
 | B3 | QCML + GEOM-QM9 | Half QCML GFN0-equilibrium structures (≤ 8 heavy atoms, main-group elements), stratified by hetero-element signature. Half GEOM-QM9. Kept only if the geometry's connectivity matches the source graph. |
+| B4 | SPICE 2.0.1 + QCML | Charged, zwitterionic and ionic species with at least one formally charged atom, main-group elements. SPICE (≥ 75%): single molecules, ion pairs, and the charged fragments of clusters, one per graph, labeled by SPICE's mapped SMILES; the lowest-energy conformer is relaxed with GFN2-xTB in ALPB water (which keeps zwitterions intact) and kept only if its connectivity is unchanged. QCML (≤ 25%): small charged equilibrium structures not in B3, labeled by the source SMILES. Tagged by charge motif (`meta_motifs`: nitro, n_oxide, carboxylate, ammonium, ylide, zwitterion, cation, anion); at least 500 per motif where the sources have them (ylides fall short), with shortfalls in the build report. |
 | B5 | Tautobase + Dhaked–Nicklaus | Tautomer groups (connected components over FixedH InChIs observed together). Each structure is ETKDG-embedded and then GFN2-xTB relaxed (tblite). A group is dropped if any member changes connectivity. Per-structure `pref_label`/`population` comes from one reference measurement (aqueous and quantitative preferred). |
-| C1 | derived from B1 (+ B4) | Isotropic Gaussian noise with σ ∈ {0, 0.05, 0.10, 0.20} Å on every parent. Until B4 is built, all parents come from B1. |
+| B6 | tmQMg + three-source SMILES | Mononuclear transition-metal complexes (DFT geometries). `core` tier (85%): the DFT-NBO, repaired-CSD and extended-Hückel SMILES of Rasmussen et al. (2025) agree. `ambiguous` tier (15%): they disagree; the label is the majority SMILES, and every source SMILES is accepted (`accept_match`). Metal–ligand bonds are coordination bonds (order 9, donor → metal), the metal's formal charge is its oxidation state, and carbene donors keep a lone pair. The label must map onto the geometry: ligand bonds equal distance-based connectivity, and each donor is within r_M + r_D + 0.6 Å of the metal. `meta_hapto` marks η-bonded ligands. |
+| B7 | QCML open-shell states | Main-group radicals (multiplicity 2–3) at GFN0-xTB equilibrium geometries. Label: the source SMILES, which places the unpaired electrons; kept only if it places exactly m − 1 of them and the connectivity matches. `meta_radical_kind` names the radical centre's element, with `/conj` next to a multiple or aromatic bond. |
+| C1 | derived from B1 + B4 | Isotropic Gaussian noise with σ ∈ {0, 0.05, 0.10, 0.20} Å on every parent, half from B1 and half from the SPICE records of B4. |
 | C5 | QCML + Transition1x | QCML normal-mode samples. Transition1x NEB images adjacent to an endpoint, labeled with the Grambow endpoint graph (matched by geometric connectivity), at most 1.5 eV above the endpoint and at least 0.5 eV below the TS. |
 
-Every label goes through RDKit sanitization, a charge-sum check and a valence-plausibility check. The plausibility check rejects undeclared radicals and hypervalent S/P without multiple bonds, which catches a number of erroneous CCD definitions.
+Every label goes through RDKit sanitization, a charge-sum check, a spin check (Σr ≥ m − 1, same parity), a check that coordination bonds run from a donor to a metal, and a valence-plausibility check. The plausibility check rejects undeclared radicals and hypervalent S/P without multiple bonds, which catches a number of erroneous CCD definitions.
 
 ## Dataset format
 
@@ -73,9 +76,9 @@ Each `dataset/<stratum_id>.h5` stores ragged arrays:
   - `atomic_numbers`
   - `positions` (Å)
   - `formal_charges`
-  - `implicit_hydrogens`: -1 where H are explicit atoms; otherwise the labeled H count
+  - `implicit_hydrogens`: -1 where H are explicit atoms; otherwise the labeled H count. In the H-stripped variant only a neutral H with one single bond to a non-metal is folded into its neighbour's count; hydrides, bridging H, H₂ and free H⁺/H⁻ stay explicit.
   - `radical_electrons`
-- `/bonds/*` holds `bonds` (atom indices within the molecule), `bond_orders` (Kekulé 1/2/3; 9 is reserved for coordination bonds) and `aromatic`.
+- `/bonds/*` holds `bonds` (atom indices within the molecule), `bond_orders` (Kekulé 1/2/3; 9 for coordination bonds, stored as (donor, metal)) and `aromatic`.
 - The root attributes hold the manifest row, the schema version, the seed, build parameters and provenance.
 
 `dataset/index.parquet` lists every structure across all strata.
@@ -100,7 +103,7 @@ uv run bond-bench run canonical-R --strata C1 --noise 0.05,0.1 --reps 3 --equiva
 uv run bond-bench run openbabel+project --strata A1       # wrappers are appended with +
 uv run bond-bench run canonical-O --param preset=kim2015 --param c_max=2
 uv run bond-bench score                                    # summary across all results
-uv run bond-bench score --all-subgroups --rescore          # per res_bin / sigma, recomputed
+uv run bond-bench score --all-subgroups --rescore          # per res_bin / sigma / motif / metal / tier, recomputed
 uv sync --extra plot && uv run bond-bench plot             # matplotlib figures in results/plots/
 uv run bond-bench plot --metric smiles_match taut_pref --format pdf
 ```
@@ -124,7 +127,7 @@ Implemented methods:
 | `canonical-R` | rule | Algorithm R: bond-length windows and angle-based hybridization feed a greedy cascade in certainty order. Windows are centred on MMFF94 reference lengths (`scripts/mmff_windows.py`), so no stratum is used; `--param windows=b2` selects windows fitted on B2 instead. Hamming-nearest projection onto 𝒢 follows. |
 | `canonical-M` | ml | Algorithm M: a PaiNN network (E(3)-invariant, permutation-equivariant) gives q(B_ij = k) on candidate pairs within 1.5 (r_i + r_j) and q(q_i, h_i) per atom; the entrywise argmax is returned, and validity is reported (`invalid` flag), not enforced. Trained by `scripts/train_canonical_m.py` on B2 with the resonance-aware loss (minimum NLL over the label's Kekulé and charge-placement alternatives). Needs `uv sync --extra ml` and a checkpoint (`--param checkpoint=<name>` loads `models/<name>.pt`; default `canonical-M`). Flags `ood_elements` and `ood_states` mark elements or (z, q, D) states absent from the training labels; `extra.in_training_set` marks B2 structures the model was trained on. Reports `edge_probs` and `atom_probs`. |
 | `rdkit-determinebonds` | optimization | RDKit's xyz2mol (Kim & Kim 2015). Requires explicit H. |
-| `openbabel` | external | Open Babel `ConnectTheDots` + `PerceiveBondOrders` (GPL-2.0). Adapter `openbabel`. |
+| `openbabel` | external | Open Babel `ConnectTheDots` + `PerceiveBondOrders` (GPL-2.0). Runs on any element, so it is the only wrapped baseline that covers all of B6. Adapter `openbabel`. |
 | `antechamber` | optimization | AmberTools antechamber `-j 4` (bondtype; Wang et al. 2006). Finds its own connectivity. Explicit H only; assigns no formal charges, so charged structures need `+project`. Adapter `antechamber` (pixi). |
 | `indigo` | optimization | indigo-bondorder electron assignment (Welsh & Allison 2019, MIT) on the harness contact map. Explicit H only; connected graphs only; H C N O F P S Cl Br. `--param algorithm=fpt\|astar\|local_optimisation`. Adapter `indigo` (pixi, builds C++). |
 | `ball` | optimization | BALL `assign_bond_orders` (AssignBondOrderProcessor, Dehof et al. 2011, LGPL-2.1) on the harness contact map, BALL penalty table. Explicit H only; connected graphs only; no formal charges. `--param strategy=fpt\|a_star\|ilp`. Adapter `ball` (pixi, builds C++, Linux). |
@@ -164,10 +167,12 @@ Results go to `results/<method_tag>/<stratum>__<obs>.parquet` (predictions) and 
 | --- | --- |
 | `valid` | output ∈ 𝒢(z, Q) under the broad Lewis table (the harness checks this; methods don't self-report it) |
 | `exact` | B, q and h equal to the label, index by index |
-| `resonance_match` | valid, with the same support and the same h as the label, i.e. in the label's resonance class |
+| `resonance_match` | valid, with the same support, h and Σr as the label and no more charge separation (Σ\|q\|), i.e. in the label's resonance class |
 | `smiles_match` | same RDKit canonical SMILES (resonance-invariant only up to aromaticity) |
-| `f1_*`, `conn_*` | per-pair bond-order F1 and connectivity precision/recall over heavy-atom pairs |
+| `f1_*`, `conn_*` | per-pair bond-order F1 and connectivity precision/recall over heavy-atom pairs; `f1_macro` averages classes 1–3, and `f1_9` is the coordination class (any metal–non-metal bond) |
+| `charge_acc`, `metal_ox_acc`, `radical_acc` | per-atom accuracy of formal charges (non-metal atoms), of the metal oxidation state, and of radical electrons (strata with radicals) |
 | `taut_accept`, `taut_pref` | B5 only: the prediction is any member of the tautomer group, or the preferred member |
+| `accept_match` | B6 `ambiguous` tier: the prediction matches the label or any accepted source SMILES |
 | `coverage` | fraction of structures the method supports; unsupported structures are excluded from the rates, while ⊥, errors and timeouts count as wrong |
 
 Robustness is measured on C1 (`sigma=` subgroups) or by on-the-fly noise (`--noise`). Equivariance (`--equivariance N`) compares Φ((σ,g)·x) with σ·Φ(x). Inputs with exact geometric symmetry are reported separately, because strict equivariance is impossible for them.

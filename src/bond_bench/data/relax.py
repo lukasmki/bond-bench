@@ -25,8 +25,14 @@ def embed(mol: Chem.Mol, seed: int) -> Chem.Mol:
     return mol
 
 
-def xtb_relax(mol: Chem.Mol, fmax: float = 0.05, steps: int = 500) -> tuple[np.ndarray, float, bool]:
-    """GFN2-xTB geometry optimization. Returns (positions, energy eV, converged)."""
+def xtb_relax(
+    mol: Chem.Mol, fmax: float = 0.05, steps: int = 500, solvent: str | None = None
+) -> tuple[np.ndarray, float, bool]:
+    """GFN2-xTB geometry optimization. Returns (positions, energy eV, converged).
+
+    ``solvent`` (e.g. ``"water"``) adds ALPB implicit solvation, which keeps
+    zwitterions from collapsing by proton transfer as they do in vacuum.
+    """
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     from ase import Atoms
     from ase.optimize import LBFGS
@@ -37,7 +43,10 @@ def xtb_relax(mol: Chem.Mol, fmax: float = 0.05, steps: int = 500) -> tuple[np.n
         numbers=[a.GetAtomicNum() for a in mol.GetAtoms()],
         positions=mol.GetConformer().GetPositions(),
     )
-    atoms.calc = TBLite(method="GFN2-xTB", charge=Chem.GetFormalCharge(mol), multiplicity=n_unpaired + 1, verbosity=0)
+    extra = {"solvation": ("alpb", solvent)} if solvent else {}
+    atoms.calc = TBLite(
+        method="GFN2-xTB", charge=Chem.GetFormalCharge(mol), multiplicity=n_unpaired + 1, verbosity=0, **extra
+    )
     opt = LBFGS(atoms, logfile=None)
     converged = bool(opt.run(fmax=fmax, steps=steps))
     return atoms.get_positions(), float(atoms.get_potential_energy()), converged

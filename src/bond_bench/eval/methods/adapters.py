@@ -89,7 +89,9 @@ class OpenBabel(AdapterMethod):
 
     name = "openbabel"
     adapter = "openbabel"
-    capabilities = Capabilities(stripped_h=True, charged=True, radicals=False)
+    # ConnectTheDots/PerceiveBondOrders run on any element; metal bonds come out
+    # as single bonds, which B6 scores in the coordination class
+    capabilities = Capabilities(stripped_h=True, charged=True, radicals=False, elements=None)
 
 
 #: Elements of the Wang et al. (2006) atomic penalty table (``eval/tables/atom_penalties.csv``).

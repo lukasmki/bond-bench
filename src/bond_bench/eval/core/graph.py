@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ...data.schema import MoleculeRecord
+from ...data.schema import COORDINATION, MoleculeRecord
 
 
 @dataclass
@@ -53,10 +53,11 @@ class Graph:
         return {(int(i), int(j)): int(k) for (i, j), k in zip(self.bonds, self.orders)}
 
     def valences(self) -> np.ndarray:
-        """D = B·1 + h."""
+        """D = B·1 + h. Coordination bonds (dative, order 9) add no valence."""
         d = self.hydrogens.copy()
-        np.add.at(d, self.bonds[:, 0], self.orders)
-        np.add.at(d, self.bonds[:, 1], self.orders)
+        w = np.where(self.orders == COORDINATION, 0, self.orders)
+        np.add.at(d, self.bonds[:, 0], w)
+        np.add.at(d, self.bonds[:, 1], w)
         return d
 
     def key(self) -> tuple:

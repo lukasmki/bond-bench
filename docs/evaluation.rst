@@ -63,8 +63,13 @@ Validity
 Every output is checked by the harness against the valid set 𝒢(z, Q): the
 chemical graphs whose element valence states, charges and hydrogen counts
 are allowed by the broad Lewis table in
-``bond_bench.eval.core.elements`` and whose formal charges sum to Q. Methods
-do not self-report validity. Two wrappers turn any method's output into a
+``bond_bench.eval.core.elements`` and whose formal charges sum to Q. The
+radical electrons must fit the multiplicity m: Σr ≥ m − 1, with the same
+parity. Metal centres have no state table; only their formal charge (the
+oxidation state) is bounded, to −2…+8. Coordination bonds (order 9) are
+allowed only between a metal and a non-metal, and add no valence to the
+donor, so a ligand is checked as if it were free. Methods do not self-report
+validity. Two wrappers turn any method's output into a
 valid one:
 
 - ``+project`` maps an invalid output to the nearest valid structure on the
@@ -88,8 +93,10 @@ Each structure gets one row of metrics in a ``.scores.parquet`` file.
    * - ``exact``
      - B, q and h equal to the label, index by index
    * - ``resonance_match``
-     - valid, with the same support and the same h as the label, i.e. in the
-       label's resonance class
+     - valid, with the same support, the same h and the same Σr as the
+       label, and no more charge-separated (Σ|q|) than the label: a member of
+       the label's resonance class. A neutral ylide P=C matches a P⁺–C⁻
+       label; acetone drawn C⁺–O⁻ does not match C=O.
    * - ``smiles_match``
      - same RDKit canonical SMILES (resonance-invariant only up to
        aromaticity)
@@ -97,13 +104,37 @@ Each structure gets one row of metrics in a ``.scores.parquet`` file.
      - same set of bonded pairs as the label
    * - ``f1_1``, ``f1_2``, ``f1_3``, ``f1_macro``
      - per-pair bond-order F1 over heavy-atom pairs, per class and averaged
+       over classes 1–3
+   * - ``f1_9``
+     - F1 of the coordination class. Any bond between a metal and a
+       non-metal counts as a coordination bond, in the label and in the
+       prediction, so a method that draws M–L single bonds is credited for
+       the connectivity. Kept out of ``f1_macro``.
    * - ``conn_precision``, ``conn_recall``
      - connectivity precision and recall over heavy-atom pairs
+   * - ``charge_acc``, ``h_acc``
+     - per-atom accuracy of formal charges (non-metal heavy atoms) and of H
+       counts (heavy atoms)
+   * - ``metal_ox_acc``
+     - per-metal accuracy of the metal's formal charge (oxidation state)
+   * - ``radical_acc``, ``radical_sites_correct``
+     - strata with radicals: per-atom accuracy of r, and whether every
+       atom's r is right
    * - ``taut_accept``, ``taut_pref``
      - B5 only: the prediction is any member of the tautomer group, or the
        preferred member
+   * - ``accept_match``
+     - records with ``meta.accept_smiles`` (B6 ``ambiguous`` tier): the
+       predicted SMILES is the label's or any accepted alternative
    * - ``coverage``
      - fraction of structures the method supports
+
+Bond orders, charges and radicals are scored against the member of the
+label's resonance class that agrees best with the prediction (the other
+nitro or carboxylate placement, the other Kekulé form, the other allyl
+radical position), never one more charge-separated than the label. Next to
+a metal, only the ligands are re-assigned; the metal's bonds and charge stay
+fixed.
 
 Rates are computed over *supported* structures: ``infeasible``, ``error``
 and ``timeout`` count as wrong, while ``unsupported`` structures are

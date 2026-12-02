@@ -7,12 +7,20 @@ from typing import Any
 
 import numpy as np
 
-SCHEMA_VERSION = "0.1.0"
+SCHEMA_VERSION = "0.2.0"
 
-# Bond order codes. 1-3 are Kekulé orders; COORDINATION is reserved for
-# metal-ligand bonds (B6), which are scored as a separate class.
+# Bond order codes. 1-3 are Kekulé orders; COORDINATION marks metal-ligand
+# bonds (B6), stored as (donor, metal) and scored as a separate class.
 SINGLE, DOUBLE, TRIPLE = 1, 2, 3
 COORDINATION = 9
+
+#: Elements treated as metal centres: alkali and alkaline-earth metals, the
+#: d block, lanthanides and actinides. Their bonds to ligands are dative
+#: (COORDINATION) and their formal charge is the oxidation state.
+METALS = frozenset(
+    {3, 4, 11, 12, 19, 20, 37, 38, 55, 56, 87, 88}
+    | set(range(21, 31)) | set(range(39, 49)) | set(range(57, 81)) | set(range(89, 113))
+)
 
 # Per-atom and per-bond array names, with on-disk dtypes.
 ATOM_FIELDS = {
@@ -79,9 +87,36 @@ class MoleculeRecord:
     def n_heavy(self) -> int:
         return int((self.atomic_numbers != 1).sum())
 
-    def strip_hydrogens(self) -> MoleculeRecord:
-        """Drop explicit H atoms, folding their count into ``implicit_hydrogens``."""
+    def foldable_hydrogens(self) -> np.ndarray:
+        """H atoms that become implicit counts in the H-stripped variant.
+
+        Only a neutral, closed-shell H with exactly one single bond to a
+        non-H, non-metal atom is folded. Hydrides on metals, bridging H, H₂,
+        and free H⁺/H⁻/H• stay explicit, so stripping preserves charge and
+        radical counts.
+        """
         is_h = self.atomic_numbers == 1
+        if not is_h.any():
+            return is_h
+        degree = np.zeros(self.n_atoms, dtype=np.int64)
+        np.add.at(degree, self.bonds.reshape(-1), 1)
+        partner = np.full(self.n_atoms, -1, dtype=np.int64)
+        single = np.zeros(self.n_atoms, dtype=bool)
+        for (a, b), k in zip(self.bonds.tolist(), self.bond_orders.tolist()):
+            for h, other in ((a, b), (b, a)):
+                if is_h[h]:
+                    partner[h], single[h] = other, k == SINGLE
+        ok_partner = np.zeros(self.n_atoms, dtype=bool)
+        has = partner >= 0
+        ok_partner[has] = ~is_h[partner[has]] & ~np.isin(self.atomic_numbers[partner[has]], list(METALS))
+        return (
+            is_h & (degree == 1) & single & ok_partner
+            & (self.formal_charges == 0) & (self.radical_electrons == 0)
+        )
+
+    def strip_hydrogens(self) -> MoleculeRecord:
+        """Drop foldable H atoms, folding their count into ``implicit_hydrogens``."""
+        is_h = self.foldable_hydrogens()
         if not is_h.any():
             return self
         keep = np.flatnonzero(~is_h)

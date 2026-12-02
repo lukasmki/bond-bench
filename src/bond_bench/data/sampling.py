@@ -65,6 +65,44 @@ def stratified_sample(
     return sorted(out, key=key)
 
 
+def quota_sample(
+    items: Sequence[T],
+    n: int,
+    seed: int,
+    labels: Callable[[T], frozenset[str]],
+    minimums: dict[str, int],
+    stratum: Callable[[T], Hashable],
+    key: Callable[[T], str],
+) -> tuple[list[T], dict[str, int]]:
+    """Sample ``n`` items so that each label in ``minimums`` reaches its minimum count.
+
+    Items can carry several labels. Labels are served rarest first: each
+    draws (seeded) from the items that carry it, crediting every label of a
+    picked item. Remaining slots are filled by :func:`stratified_sample`.
+    Returns the sample and the shortfall per label (0 when met).
+    """
+    by_key = {key(item): item for item in items}
+    picked: dict[str, T] = {}
+    counts: dict[str, int] = defaultdict(int)
+    carriers = {lab: sorted(k for k, it in by_key.items() if lab in labels(it)) for lab in minimums}
+    for lab in sorted(minimums, key=lambda lab: (len(carriers[lab]), lab)):
+        order = carriers[lab]
+        rng = np.random.default_rng(derive_seed(seed, "quota", lab))
+        for idx in rng.permutation(len(order)):
+            if counts[lab] >= minimums[lab] or len(picked) >= n:
+                break
+            k = order[idx]
+            if k in picked:
+                continue
+            picked[k] = by_key[k]
+            for other in labels(by_key[k]):
+                counts[other] += 1
+    rest = [it for k, it in by_key.items() if k not in picked]
+    fill = stratified_sample(rest, n - len(picked), derive_seed(seed, "quota-fill"), stratum, key)
+    shortfall = {lab: max(0, m - counts[lab]) for lab, m in minimums.items()}
+    return sorted([*picked.values(), *fill], key=key), shortfall
+
+
 def tertile_bounds(values: Sequence[float]) -> tuple[float, float]:
     """Cut points splitting ``values`` into three equally populated bins."""
     ordered = sorted(values)
